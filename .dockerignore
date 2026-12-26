@@ -1,0 +1,8 @@
+**
+!Dockerfile
+!api-requirements.txt
+!app/
+app/*
+!app/main.py
+!app/prediction.py
+!app/linear.json

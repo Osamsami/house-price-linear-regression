@@ -1,75 +1,10 @@
 import streamlit as st
-import joblib
-import os
-import pandas as pd
-import plotly.graph_objects as go
+from app.prediction import REQUIRED, InvalidInput, estimate, parameters
 
 st.set_page_config(
     page_title="House Price Predictor",
     layout="wide"
 )
-
-@st.cache_resource
-def load_model():
-    model_path = os.path.join(os.path.dirname(__file__), 'app', 'model.pkl')
-    return joblib.load(model_path)
-
-try:
-    model = load_model()
-except Exception as e:
-    st.error(f"Model load error: {e}")
-    st.stop()
-
-st.markdown("""
-<style>
-.block-container {
-    padding-top: 2rem;
-    padding-bottom: 2rem;
-    max-width: 1200px;
-}
-
-.hero-title {
-    text-align: center;
-    font-size: 52px;
-    font-weight: 700;
-    margin-bottom: 10px;
-}
-
-.hero-subtitle {
-    text-align: center;
-    font-size: 18px;
-    color: #6b7280;
-    margin-bottom: 40px;
-}
-
-.section-title {
-    font-size: 30px;
-    font-weight: 600;
-    margin-top: 20px;
-    margin-bottom: 20px;
-}
-
-.feature-card {
-    background-color: #f8f9fc;
-    border-radius: 14px;
-    padding: 18px;
-    border: 1px solid #e5e7eb;
-    margin-bottom: 16px;
-}
-
-.result-card {
-    background-color: #f8fafc;
-    border-radius: 16px;
-    padding: 25px;
-    border: 1px solid #e5e7eb;
-}
-
-.price-text {
-    font-size: 42px;
-    font-weight: 700;
-}
-</style>
-""", unsafe_allow_html=True)
 
 FEATURE_INFO = {
     "MSSubClass": {
@@ -110,237 +45,31 @@ FEATURE_INFO = {
     },
 }
 
-all_features = [
-    "MSSubClass", "LotFrontage", "LotArea",
-    "OverallQual", "OverallCond", "YearBuilt",
-    "YearRemodAdd", "MasVnrArea", "BsmtFinSF1",
-    "BsmtFinSF2", "BsmtUnfSF", "TotalBsmtSF",
-    "1stFlrSF", "2ndFlrSF", "LowQualFinSF",
-    "GrLivArea", "BsmtFullBath", "BsmtHalfBath",
-    "FullBath", "HalfBath", "BedroomAbvGr",
-    "KitchenAbvGr", "TotRmsAbvGrd", "Fireplaces",
-    "GarageYrBlt", "GarageCars", "GarageArea",
-    "WoodDeckSF", "OpenPorchSF", "EnclosedPorch",
-    "3SsnPorch", "ScreenPorch", "PoolArea",
-    "MiscVal", "MoSold", "YrSold"
-]
+try:
+    params = parameters()
+except RuntimeError:
+    st.error("Model unavailable")
+    st.stop()
 
-st.markdown(
-    '<div class="hero-title">House Price Predictor</div>',
-    unsafe_allow_html=True
-)
-
-st.markdown(
-    '<div class="hero-subtitle">'
-    'Predict house prices using property characteristics and market estimation.'
-    '</div>',
-    unsafe_allow_html=True
-)
-
-st.markdown(
-    '<div class="section-title">'
-    'Select Features for Predicting House Price'
-    '</div>',
-    unsafe_allow_html=True
-)
-
-search_term = st.text_input(
-    "Search Property Features",
-    placeholder="Example: Garage, Area, Year..."
-)
-
-filtered_features = [
-    feature for feature in all_features
-    if search_term.lower() in feature.lower()
-]
-
-selected_features = st.multiselect(
-    "Choose Features",
-    options=filtered_features if search_term else all_features,
-    default=[
-        "LotArea",
-        "OverallQual",
-        "YearBuilt"
-    ]
-)
-
-input_data = {
-    feature: 0
-    for feature in all_features
-}
-
-for feature in selected_features:
-
-    info = FEATURE_INFO.get(
-        feature,
-        {
-            "label": feature,
-            "description": "Property-related feature.",
-            "range": "Varies",
-            "example": 0
-        }
+st.title("House Price Predictor")
+st.write("Historical Ames data. Omitted fields use training medians.")
+options = sorted(set(params["bounds"]).difference(REQUIRED, {"Id"}))
+extra = st.multiselect("Optional measurements", options, default=["GrLivArea"])
+input_data = {}
+for name in [*REQUIRED, *extra]:
+    info = FEATURE_INFO.get(name, {})
+    low, high = params["bounds"][name]
+    input_data[name] = st.number_input(
+        info.get("label", name), min_value=int(low), max_value=int(high),
+        value=round(params["defaults"][name]), step=1, help=info.get("description")
     )
 
-    st.markdown(
-        '<div class="feature-card">',
-        unsafe_allow_html=True
-    )
-
-    st.subheader(info["label"])
-
-    st.write(info["description"])
-
-    st.caption(
-        f"Expected Range: {info['range']}"
-    )
-
-    st.caption(
-        f"Example Value: {info['example']}"
-    )
-
-    input_data[feature] = st.number_input(
-        f"Enter {info['label']}",
-        value=int(info["example"]),
-        step=1,
-        format="%d"
-    )
-
-    st.markdown(
-        '</div>',
-        unsafe_allow_html=True
-    )
-
-if st.button(
-    "Predict House Price",
-    use_container_width=True
-):
-
+if st.button("Predict House Price", use_container_width=True):
     try:
-        
-        with st.spinner("Analyzing property value..."):
-            df = pd.DataFrame([input_data])
-            
-            # 1. Check what features the model actually expects
-            expected_features = model.feature_names_in_
-            
-            # 2. Add any missing features (like 'Id') automatically with 0
-            for col in expected_features:
-                if col not in df.columns:
-                    df[col] = 0
-                    
-            # 3. Force the DataFrame to perfectly match the model's expected order
-            df = df[expected_features]
-            
-            # 4. Predict
-            prediction = model.predict(df)
-            predicted_price = float(prediction[0])
-
-        st.markdown(
-            '<div class="section-title">'
-            'Prediction Result'
-            '</div>',
-            unsafe_allow_html=True
-        )
-
-        st.markdown(
-            '<div class="result-card">',
-            unsafe_allow_html=True
-        )
-
-        st.markdown(
-            f'<div class="price-text">'
-            f'${predicted_price:,.2f}'
-            f'</div>',
-            unsafe_allow_html=True
-        )
-
-        if predicted_price < 150000:
-            category = "Budget"
-            reason = (
-                "Property falls in an affordable "
-                "market segment."
-            )
-
-        elif predicted_price < 300000:
-            category = "Mid-Range"
-            reason = (
-                "Balanced valuation based on "
-                "selected property features."
-            )
-
-        elif predicted_price < 600000:
-            category = "Premium"
-            reason = (
-                "Higher value due to stronger "
-                "property specifications."
-            )
-
-        else:
-            category = "Luxury"
-            reason = (
-                "Premium property with "
-                "high estimated market value."
-            )
-
-        st.success(
-            f"Market Segment: {category}"
-        )
-
-        st.info(reason)
-
-        market_ranges = {
-            "Budget": 150000,
-            "Mid-Range": 300000,
-            "Premium": 600000,
-            "Luxury": 900000
-        }
-
-        fig = go.Figure()
-
-        fig.add_trace(
-            go.Bar(
-                x=list(
-                    market_ranges.keys()
-                ),
-                y=list(
-                    market_ranges.values()
-                ),
-                name="Market Range"
-            )
-        )
-
-        fig.add_trace(
-            go.Scatter(
-                x=[category],
-                y=[predicted_price],
-                mode="markers+text",
-                text=["Your Property"],
-                textposition="top center",
-                marker=dict(size=18),
-                name="Prediction"
-            )
-        )
-
-        fig.update_layout(
-            title="Market Position Analysis",
-            xaxis_title="Market Category",
-            yaxis_title="Price ($)",
-            template="plotly_white",
-            height=500
-        )
-
-        st.plotly_chart(
-            fig,
-            use_container_width=True
-        )
-
-        st.markdown(
-            '</div>',
-            unsafe_allow_html=True
-        )
-
-    except Exception as error:
-        st.error(
-            f"Unexpected error: "
-            f"{str(error)}"
-        )
+        price = estimate(input_data)
+        st.metric("Estimated sale price", f"${price:,.2f}")
+        st.caption("Educational estimate based on historical sales. No appraisal.")
+    except InvalidInput as error:
+        st.warning(str(error))
+    except RuntimeError:
+        st.error("Model unavailable")
