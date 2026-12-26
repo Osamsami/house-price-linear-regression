@@ -38,7 +38,7 @@ jobs:
         docker build -t ames-api .
         docker run -d --name ames -p 127.0.0.1:8000:8000 ames-api
         trap 'docker logs ames; docker rm -f ames' EXIT
-        curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/
+        curl -fsS --retry 10 --retry-all-errors --retry-delay 1 --max-time 3 http://127.0.0.1:8000/
         curl -fsS -H 'Content-Type: application/json' \
           -d '{"LotArea":9500,"OverallQual":6,"YearBuilt":1972}' \
           http://127.0.0.1:8000/predict > response.json
