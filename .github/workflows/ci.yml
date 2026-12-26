@@ -6,24 +6,44 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
     - name: Checkout Code
-      uses: actions/checkout@v3
+      uses: actions/checkout@v4
 
-    - name: Set up Python 3.9
-      uses: actions/setup-python@v4
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v5
       with:
-        python-version: '3.9'
+        python-version: '3.12'
 
     - name: Install Dependencies
       run: |
         python -m pip install --upgrade pip
         pip install -r requirements.txt
 
-    - name: Run Syntax Check
+    - name: Run API tests and syntax check
       run: |
         python -m py_compile app/main.py streamlit_app.py
+        python -m unittest test_api test_ui
+
+    - name: Check the API image over HTTP
+      run: |
+        set -eu
+        docker build -t ames-api .
+        docker run -d --name ames -p 127.0.0.1:8000:8000 ames-api
+        trap 'docker logs ames; docker rm -f ames' EXIT
+        curl -fsS --retry 10 --retry-all-errors --retry-delay 1 --max-time 3 http://127.0.0.1:8000/
+        curl -fsS -H 'Content-Type: application/json' \
+          -d '{"LotArea":9500,"OverallQual":6,"YearBuilt":1972}' \
+          http://127.0.0.1:8000/predict > response.json
+        python -c "import json; assert json.load(open('response.json')) == {'predicted_price':164588.15}"
+        code=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+          -d '{}' http://127.0.0.1:8000/predict)
+        test "$code" = 422
+        docker exec ames test ! -e /app/app/model.pkl

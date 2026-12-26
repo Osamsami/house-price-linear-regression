@@ -1,104 +1,33 @@
 from fastapi import FastAPI, HTTPException
-import joblib
-import pandas as pd
-import os
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from .prediction import InvalidInput, estimate, parameters
 
 app = FastAPI(title="House Price Prediction API")
 
-MODEL_PATH = os.path.join(
-    os.path.dirname(__file__),
-    "model.pkl"
-)
 
-try:
-    model = joblib.load(MODEL_PATH)
-except Exception as error:
-    model = None
-    print(f"Model loading error: {error}")
-
-
-MODEL_FEATURES = [
-    "Id",
-    "MSSubClass",
-    "LotFrontage",
-    "LotArea",
-    "OverallQual",
-    "OverallCond",
-    "YearBuilt",
-    "YearRemodAdd",
-    "MasVnrArea",
-    "BsmtFinSF1",
-    "BsmtFinSF2",
-    "BsmtUnfSF",
-    "TotalBsmtSF",
-    "1stFlrSF",
-    "2ndFlrSF",
-    "LowQualFinSF",
-    "GrLivArea",
-    "BsmtFullBath",
-    "BsmtHalfBath",
-    "FullBath",
-    "HalfBath",
-    "BedroomAbvGr",
-    "KitchenAbvGr",
-    "TotRmsAbvGrd",
-    "Fireplaces",
-    "GarageYrBlt",
-    "GarageCars",
-    "GarageArea",
-    "WoodDeckSF",
-    "OpenPorchSF",
-    "EnclosedPorch",
-    "3SsnPorch",
-    "ScreenPorch",
-    "PoolArea",
-    "MiscVal",
-    "MoSold",
-    "YrSold"
-]
+@app.exception_handler(RequestValidationError)
+async def invalid_body(request, exc):
+    return JSONResponse({"detail": "Expected a JSON object"}, status_code=422)
 
 
 @app.get("/")
-def root():
-    return {
-        "message": "House Price Prediction API Running"
-    }
+async def root():
+    try:
+        parameters()
+    except RuntimeError:
+        raise HTTPException(503, "Model unavailable") from None
+    return {"message": "House Price Prediction API running"}
 
 
 @app.post("/predict")
-def predict(features: dict):
-
-    if model is None:
-        raise HTTPException(
-            status_code=500,
-            detail="Model failed to load."
-        )
-
+async def predict(features: dict):
     try:
-        input_data = {
-            feature: 0
-            for feature in MODEL_FEATURES
-        }
-
-        input_data["Id"] = 1
-
-        input_data.update(features)
-
-        df = pd.DataFrame([input_data])
-
-        df = df[MODEL_FEATURES]
-
-        prediction = model.predict(df)
-
-        return {
-            "predicted_price": round(
-                float(prediction[0]),
-                2
-            )
-        }
-
-    except Exception as error:
-        raise HTTPException(
-            status_code=500,
-            detail=str(error)
-        )
+        return {"predicted_price": estimate(features)}
+    except InvalidInput as exc:
+        raise HTTPException(422, str(exc)) from None
+    except RuntimeError:
+        raise HTTPException(503, "Model unavailable") from None
+    except Exception:
+        raise HTTPException(500, "Prediction failed") from None
